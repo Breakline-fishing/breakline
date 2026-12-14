@@ -1,5 +1,6 @@
-// Sea height, currents and chlorophyll from NOAA. All real dates are kept, because none is from today.
+// Sea height and chlorophyll from NOAA (currents are in copernicus.ts). All real dates are kept, because none is from today.
 import { DATA } from './config';
+import type { Currents } from './copernicus';
 import { isotherm, smooth } from './fronts';
 import { sandboxed } from './noaa';
 import { toLonLat } from './sst';
@@ -16,8 +17,8 @@ export interface Field {
 export interface Ocean {
   /** Metres above or below the usual sea level for this place. */
   height?: { newest: string; field: Field };
-  /** Metres per second, eastward and northward. */
-  current?: { newest: string; east: Field; north: Field };
+  /** Surface currents for each downloaded day. */
+  currents?: Currents;
   /** mg per cubic metre; each point is its newest reading of the last week. */
   chlorophyll?: { newest: string; field: Field };
 }
@@ -25,7 +26,6 @@ export interface Ocean {
 // Checked 13 Dec 2026.
 const POLAR = 'https://polarwatch.noaa.gov/erddap/griddap';
 const HEIGHT = `${POLAR}/noaacwBLENDEDsshDaily`;
-const CURRENT = `${POLAR}/noaacwBLENDEDNRTcurrentsDaily`;
 const CHLOROPHYLL = 'https://coastwatch.pfeg.noaa.gov/erddap/griddap/erdMH1chla1day_R2022NRT';
 
 /** The newest `days` pictures combined: each point takes its most recent reading. */
@@ -57,11 +57,6 @@ export async function fetchOcean(previous: Ocean | undefined, say: (name: string
   };
   await part('sea height', async () => {
     ocean.height = await fetchField(HEIGHT, 'sla', 1);
-  });
-  await part('currents', async () => {
-    const east = await fetchField(CURRENT, 'u_current', 1);
-    const north = await fetchField(CURRENT, 'v_current', 1);
-    ocean.current = { newest: east.newest, east: east.field, north: north.field };
   });
   await part('chlorophyll', async () => {
     ocean.chlorophyll = await fetchField(CHLOROPHYLL, 'chlorophyll', 7, true);
@@ -97,23 +92,4 @@ export function contourLines(field: Field, levels: number[], label: (level: numb
       },
     })),
   );
-}
-
-export function currentArrows({ east, north }: NonNullable<Ocean['current']>): GeoJSON.FeatureCollection {
-  const features: GeoJSON.Feature[] = [];
-  for (let i = 0; i < east.values.length; i++) {
-    const u = east.values[i];
-    const v = north.values[i];
-    if (Number.isNaN(u) || Number.isNaN(v)) continue;
-    const { knots, toward } = flow(u, v);
-    features.push({
-      type: 'Feature',
-      properties: { knots, toward, label: `${knots.toFixed(1)} kn` },
-      geometry: {
-        type: 'Point',
-        coordinates: [east.west + (i % east.width) * east.step, east.north - Math.floor(i / east.width) * east.step],
-      },
-    });
-  }
-  return collection(features);
 }

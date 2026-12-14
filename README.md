@@ -23,7 +23,7 @@ Tap the **target button** once to allow the compass, and turn on **Settings (cog
 - **Measure**: tap two or more points. Tap Measure again to finish.
 - **N-UP / C-UP**: north up, or your course up with the chart following you.
 - **Depth contours** (in Layers, on to start): 5 to 2000 m, labelled. Zoomed right out only the deeper lines show.
-- **Sea height, current, chlorophyll** (in Layers, off to start): purple lines every 5 cm of sea height above or below usual (dashed is lower), white arrows for the current (longer is faster), and green lines at 0.2, 0.5 and 1 mg/m³ of chlorophyll, which can also be shown as the colour. Tap for the figures. Sea height and currents are on a coarse grid of about 25 km, and are 2 to 3 days behind. The currents are worked out from sea height, so they leave out tide and wind. Chlorophyll takes each spot's newest reading from the last 7 days, so some of it is older, and water near land and harbours can read falsely high.
+- **Sea height, current, chlorophyll** (in Layers, off to start): purple lines every 5 cm of sea height above or below usual (dashed is lower), flowing lines for the current with arrowheads (brighter and thicker is faster, pink glow where it is faster than the water around it), and green lines at 0.2, 0.5 and 1 mg/m³ of chlorophyll, which can also be shown as the colour. Tap for the figures. Sea height is on a coarse grid of about 25 km, and is 2 to 3 days behind. Currents are a computer model on a grid of about 8 km, for each temperature day, without tide. Chlorophyll takes each spot's newest reading from the last 7 days, so some of it is older, and water near land and harbours can read falsely high.
 - **Latest satellite** (in Layers, off to start): the newest reading at each spot from the last 24 hours, blank where cloud hid it. Tap for the temperature and when it was read. Break lines, the bottom bar and night readouts still use the daily map.
 - **Layers**: temperature, breaks and their strength, isotherms, seamarks, track.
 - **Settings → Export GPX → Save GPX file** shares your waypoints and tracks, for Files, AirDrop or your chartplotter.
@@ -43,7 +43,8 @@ Flight mode on → close the app completely (swipe it away) → reopen from the 
 - Temperature: NASA JPL MUR values from NOAA ERDDAP, daily, 0.01° (about 1 km), **about 2 days behind**. It fills cloud gaps, so it is smoothed.
 - NOAA's server only allows a browser to read it by running a small script from NOAA. The app does that in a sealed frame with no access to your saved data.
 - Latest satellite: NOAA GOES-West (G-18) hourly sea temperature, about 2 km, from the same NOAA server. Real readings, not gap-filled, so expect holes and some noise.
-- Sea height and currents: NOAA CoastWatch blended altimetry. Chlorophyll: NASA Aqua MODIS, about 4 km. Both from NOAA servers.
+- Currents: E.U. Copernicus Marine Service global analysis and forecast (generated using E.U. Copernicus Marine Service information), read from its public store.
+- Sea height: NOAA CoastWatch blended altimetry. Chlorophyll: NASA Aqua MODIS, about 4 km. Both from NOAA servers.
 - Breaks: worked out in the app from that temperature when you download. The figure on a line is the warm side minus the cold side, each about 8 km out. Strong is 1 °C or more, medium 0.5–1 °C. Lines under 3 nm are dropped. Sharp or weak fronts can be softened or missed.
 - Depth contours: © LINZ (Toitū Te Whenua), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), from their 1:90,000–1:350,000 (and, zoomed out, broader) hydrographic data, simplified. **Not a chart and not for navigation**: they can miss rocks and shoals.
 - Map and seamarks: © OpenStreetMap contributors (ODbL), map tiles by Protomaps. Seamarks are not an official chart.

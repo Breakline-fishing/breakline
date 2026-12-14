@@ -14,7 +14,9 @@ import { createHelm } from './helm';
 import { currentBoat, startGps, wakeLock } from './gps';
 import { hourName, startMarks, type Reading } from './marks';
 import { fetchSatellite, readingTime } from './satellite';
-import { contourLines, currentArrows, fetchOcean, fieldAt, flow } from './ocean';
+import { contourLines, fetchOcean, fieldAt, flow } from './ocean';
+import { fetchCurrents, type Current } from './copernicus';
+import { fastSpots, sample, streamlines, type View } from './currents';
 import { fetchGrid, latestTime } from './noaa';
 import { gradientAt, toCelsius, toLonLat, underCoast, valueAt, visibleRange, type Grid } from './sst';
 import { NIGHT_PALETTE, PALETTE, SstLayer } from './sstLayer';
@@ -91,12 +93,50 @@ function drawOcean() {
   const heights = Array.from({ length: 17 }, (_, i) => (i - 6) * 0.05);
   set('height-lines', ocean?.height && contourLines(ocean.height.field, heights, (m) => `${m > 0.001 ? '+' : ''}${Math.round(m * 100)} cm`));
   set('chl-lines', ocean?.chlorophyll && contourLines(ocean.chlorophyll.field, [0.2, 0.5, 1], (v) => `chl ${v}`));
-  set('currents', ocean?.current && currentArrows(ocean.current));
   const dated = (id: string, iso: string | undefined, what: string) =>
     ($(id).textContent = iso ? `${what} Newest ${dayName(iso.slice(0, 10))}.` : 'Tap Download to get this.');
   dated('height-date', ocean?.height?.newest, 'Lines every 5 cm; dashed is lower than usual.');
-  dated('current-date', ocean?.current?.newest, 'Worked out from sea height, so no tide or wind drift.');
   dated('chl-date', ocean?.chlorophyll?.newest, 'Lines at 0.2, 0.5 and 1 mg/m³, from the last 7 days.');
+}
+
+/** The currents for the day shown; if that day is missing, the newest there is. */
+function shownCurrent(): Current | undefined {
+  const all = trip?.ocean?.currents;
+  const date = shownDay()?.date;
+  return all && ((date && all[date]) || all[Object.keys(all).sort().at(-1)!]);
+}
+
+const fast = new WeakMap<Current, Float32Array>();
+let drawn: (View & { current: Current }) | undefined;
+
+/** Lines are redrawn only on a new day or zoom, or when the screen leaves the drawn area. */
+function drawCurrents() {
+  if (!map.getSource('currents')) return;
+  const current = shownCurrent();
+  $('current-date').textContent = current
+    ? `Computer model, about 8 km, without tide. ${dayName(current.time.slice(0, 10))}, early afternoon.`
+    : 'Tap Download to get this.';
+  const set = (id: string, data: GeoJSON.FeatureCollection) => (map.getSource(id) as maplibregl.GeoJSONSource).setData(data);
+  if (!current || !input('current-on').checked) {
+    drawn = undefined;
+    set('currents', { type: 'FeatureCollection', features: [] });
+    set('current-arrows', { type: 'FeatureCollection', features: [] });
+    return;
+  }
+  const b = map.getBounds();
+  const zoom = map.getZoom();
+  if (
+    drawn?.current === current && Math.abs(drawn.zoom - zoom) < 0.25 &&
+    b.getWest() >= drawn.west && b.getEast() <= drawn.east && b.getSouth() >= drawn.south && b.getNorth() <= drawn.north
+  )
+    return;
+  const dx = (b.getEast() - b.getWest()) * 0.25;
+  const dy = (b.getNorth() - b.getSouth()) * 0.25;
+  drawn = { current, zoom, west: b.getWest() - dx, east: b.getEast() + dx, south: b.getSouth() - dy, north: b.getNorth() + dy };
+  if (!fast.has(current)) fast.set(current, fastSpots(current.u, current.v));
+  const { lines, arrows } = streamlines(current, fast.get(current)!, drawn);
+  set('currents', lines);
+  set('current-arrows', arrows);
 }
 
 /** What the ocean layers that are switched on say about a point. */
@@ -111,11 +151,11 @@ function oceanAt(lon: number, lat: number): string[] {
     const v = fieldAt(ocean.height.field, lon, lat);
     if (v !== undefined) lines.push(`Sea height ${v > 0 ? '+' : ''}${Math.round(v * 100)} cm`);
   }
-  if (ocean?.current && input('current-on').checked) {
-    const u = fieldAt(ocean.current.east, lon, lat);
-    const v = fieldAt(ocean.current.north, lon, lat);
-    if (u !== undefined && v !== undefined) {
-      const { knots, toward } = flow(u, v);
+  const current = shownCurrent();
+  if (current && input('current-on').checked) {
+    const at = sample(current, lon, lat);
+    if (at) {
+      const { knots, toward } = flow(at.u, at.v);
       lines.push(`Current ${knots.toFixed(1)} kn toward ${bearingLabel(toward)}`);
     }
   }
@@ -225,6 +265,7 @@ function showDay() {
   stretch();
   drawBreaks();
   drawIsotherms();
+  drawCurrents();
   void showStatus();
 }
 
@@ -383,7 +424,16 @@ async function download() {
     const { ocean, missed } = await fetchOcean(trip?.ocean, say);
     if (failure) missed.unshift('the satellite picture');
     if (missed.length) failure = `not all layers arrived (missing: ${missed.join(', ')}); everything else did`;
-    for (const f of [ocean.height?.field, ocean.current?.east, ocean.current?.north, ocean.chlorophyll?.field])
+    const flows = await fetchCurrents(
+      days.map((d) => d.date),
+      trip?.ocean?.currents,
+      (done, of) => say(done ? `currents (${done} of ${of})` : 'currents'),
+    );
+    ocean.currents = flows.currents;
+    if (flows.missed) {
+      failure = `not all layers arrived (missing: ${[...(failure ? missed : []), 'currents'].join(', ')}); everything else did`;
+    }
+    for (const f of [ocean.height?.field, ...Object.values(ocean.currents).flatMap((c) => [c.u, c.v]), ocean.chlorophyll?.field])
       bytes += f?.values.byteLength ?? 0;
 
     const next: Trip = { format: 2, downloadedAt: Date.now(), bytes, days, satellite: sat, ocean };
@@ -439,7 +489,7 @@ type Paint = Parameters<maplibregl.Map["setPaintProperty"]>[1];
 const LAYERS: Record<string, [layer: string, property: Paint, full: number][]> = {
   chl: [['chl-lines', 'line-opacity', 1], ['chl-names', 'text-opacity', 1]],
   height: [['height-lines', 'line-opacity', 1], ['height-names', 'text-opacity', 1]],
-  current: [['current-arrows', 'icon-opacity', 1], ['current-names', 'text-opacity', 1]],
+  current: [['current-glow', 'line-opacity', 1], ['current-casing', 'line-opacity', 1], ['current-lines', 'line-opacity', 1], ['current-heads', 'icon-opacity', 1]],
   breaks: [['breaks', 'line-opacity', 1], ['breaks-casing', 'line-opacity', 0.7], ['break-labels', 'text-opacity', 1], ['break-labels', 'icon-opacity', 1]],
   iso: [['isotherms', 'line-opacity', 0.75], ['isotherm-names', 'text-opacity', 1]],
   depth: [['contours-far', 'line-opacity', 0.7], ['contours-near', 'line-opacity', 0.7], ['contour-names', 'text-opacity', 1]],
@@ -466,6 +516,7 @@ function wireLayers() {
     apply.push(remembered(`${name}-on`, update), remembered(`${name}-opacity`, update));
   }
   input('chl-opacity').addEventListener('input', chlLook);
+  input('current-on').addEventListener('change', drawCurrents);
   remembered('strength', drawBreaks);
   remembered('levels', drawIsotherms);
   return () => apply.forEach((f) => f());
@@ -528,6 +579,7 @@ map.on('load', async () => {
   map.on('moveend', () => {
     stretch();
     labelBreaks();
+    drawCurrents();
   });
   // Touching the chart closes any open panel.
   map.on('click', () => openPanel(undefined));

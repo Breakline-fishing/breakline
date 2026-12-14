@@ -122,3 +122,8 @@ input[type='text'] { -webkit-user-select: text; user-select: text; }
 
 #satnote { position: fixed; z-index: 1; top: calc(var(--top) + 10px); left: 12px; padding: 7px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font-size: 13px; font-weight: 600; pointer-events: none; }
 .night #satnote { top: calc(14px + env(safe-area-inset-top)); left: calc(348px + env(safe-area-inset-left)); }
+
+/* Speed key for the current lines. */
+.flowkey { padding: 6px 8px; border-radius: 6px; background: #1b6f8a; margin-top: 8px; }
+.flowkey span { display: block; height: 8px; background: linear-gradient(90deg, rgba(255,255,255,0.4), #ffebfa 25%, #ffaaeb 55%, #ff6ee1); clip-path: polygon(0 40%, 100% 0, 100% 100%, 0 60%); }
+.flowkey-labels { display: flex; justify-content: space-between; font-size: 12px; opacity: 0.8; }

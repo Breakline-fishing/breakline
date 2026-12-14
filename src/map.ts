@@ -48,21 +48,33 @@ function addPill(map: maplibregl.Map) {
   });
 }
 
-/** An arrow pointing north, turned by each current's direction. */
-function addArrow(map: maplibregl.Map) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 48;
-  const ctx = canvas.getContext('2d')!;
-  ctx.beginPath();
-  for (const [x, y] of [[24, 3], [37, 21], [28, 21], [28, 45], [20, 45], [20, 21], [11, 21]]) ctx.lineTo(x, y);
-  ctx.closePath();
-  ctx.strokeStyle = '#06121c';
-  ctx.lineWidth = 5;
-  ctx.stroke();
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  map.addImage('arrow', ctx.getImageData(0, 0, 48, 48), { pixelRatio: 2 });
+/** Small arrowheads pointing north, turned by the current's direction. */
+function addArrows(map: maplibregl.Map) {
+  for (const [name, fill] of [['flow', '#ffffff'], ['flow-fast', '#ff5ce6']] as const) {
+    if (map.hasImage(name)) continue;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 32;
+    const ctx = canvas.getContext('2d')!;
+    ctx.beginPath();
+    for (const [x, y] of [[16, 5], [27, 25], [16, 19], [5, 25]]) ctx.lineTo(x, y);
+    ctx.closePath();
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#04101c';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    map.addImage(name, ctx.getImageData(0, 0, 32, 32), { pixelRatio: 2 });
+  }
 }
+
+/** Width by speed in knots, much wider where the water is unusually fast. */
+const flowWidth = (extra: number): maplibregl.ExpressionSpecification => [
+  'interpolate', ['linear'], ['get', 'knots'],
+  0, ['case', ['get', 'fast'], 4.5 + extra, 0.8 + extra],
+  0.5, ['case', ['get', 'fast'], 4.5 + extra, 1.8 + extra],
+  1.5, ['case', ['get', 'fast'], 6 + extra, 3.4 + extra],
+];
 
 function style(key: string): maplibregl.StyleSpecification {
   const flavor = namedFlavor('dark');
@@ -87,12 +99,13 @@ function style(key: string): maplibregl.StyleSpecification {
       base: {
         type: 'vector',
         url: `pmtiles://${key}`,
-        attribution: '© OpenStreetMap, Protomaps · SST: NASA JPL MUR via NOAA ERDDAP · Sea height, currents, chlorophyll: NOAA, NASA',
+        attribution: '© OpenStreetMap, Protomaps · SST: NASA JPL MUR via NOAA ERDDAP · Sea height, chlorophyll: NOAA, NASA · Currents generated using E.U. Copernicus Marine Service information',
       },
       contours: { type: 'geojson', data: asset('contours.geojson'), attribution: 'Depth contours: LINZ, CC BY 4.0' },
       'chl-lines': geo(),
       'height-lines': geo(),
       currents: geo(),
+      'current-arrows': geo(),
       breaks: geo(),
       isotherms: geo(),
       'break-labels': geo(),
@@ -105,6 +118,38 @@ function style(key: string): maplibregl.StyleSpecification {
     },
     layers: [
       { id: 'sea', type: 'background', paint: { 'background-color': '#0d2230' } },
+      // Current lines sit under the land, so the coast trims them. The colour layers are added just below these.
+      {
+        id: 'current-glow', type: 'line', source: 'currents', filter: ['get', 'fast'],
+        layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': 'rgba(255, 70, 225, 0.75)', 'line-width': 15, 'line-blur': 9 },
+      },
+      {
+        id: 'current-casing', type: 'line', source: 'currents', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['interpolate', ['linear'], ['get', 'knots'], 0, 'rgba(4, 16, 28, 0.35)', 0.5, 'rgba(4, 16, 28, 0.85)'],
+          'line-width': flowWidth(2),
+        },
+      },
+      {
+        id: 'current-lines', type: 'line', source: 'currents', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': [
+            'case', ['get', 'fast'], '#ff5ce6',
+            ['interpolate', ['linear'], ['get', 'knots'],
+              0, 'rgba(255, 255, 255, 0.4)', 0.3, 'rgba(255, 235, 250, 0.75)', 0.8, 'rgba(255, 170, 235, 1)', 1.5, 'rgba(255, 110, 225, 1)'],
+          ],
+          'line-width': flowWidth(0),
+        },
+      },
+      {
+        id: 'current-heads', type: 'symbol', source: 'current-arrows',
+        layout: {
+          visibility: 'none', 'icon-image': ['case', ['get', 'fast'], 'flow-fast', 'flow'], 'icon-rotate': ['get', 'toward'],
+          'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+          'icon-size': ['interpolate', ['linear'], ['get', 'knots'], 0, 0.65, 1.5, 1.15],
+        },
+      },
       ...base.slice(0, firstLabel),
       ...(['far', 'near'] as const).map((band): maplibregl.LayerSpecification => ({
         id: `contours-${band}`, type: 'line', source: 'contours',
@@ -116,15 +161,6 @@ function style(key: string): maplibregl.StyleSpecification {
       {
         id: 'isotherms', type: 'line', source: 'isotherms', layout: { 'line-join': 'round' },
         paint: { 'line-color': '#ffffff', 'line-width': 1, 'line-opacity': 0.75, 'line-dasharray': [4, 4] },
-      },
-      // Below the line names, so arrows make way for them.
-      {
-        id: 'current-arrows', type: 'symbol', source: 'currents',
-        layout: {
-          visibility: 'none', 'icon-image': 'arrow', 'icon-rotate': ['get', 'toward'], 'icon-rotation-alignment': 'map',
-          // Longer arrows for faster water; crowded ones drop out until you zoom in.
-          'icon-size': ['interpolate', ['linear'], ['get', 'knots'], 0, 0.45, 2, 1.4], 'icon-padding': 8,
-        },
       },
       ...([['chl', '#0f7a2a'], ['height', '#5b1a8c']] as const).flatMap(([name, colour]): maplibregl.LayerSpecification[] => [
         {
@@ -187,11 +223,6 @@ function style(key: string): maplibregl.StyleSpecification {
         paint: { 'text-color': '#04101c', 'text-halo-color': 'rgba(255, 255, 255, 0.6)', 'text-halo-width': 1.2 },
       },
       {
-        id: 'current-names', type: 'symbol', source: 'currents', minzoom: 8,
-        layout: { visibility: 'none', 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-offset': [0, 2] },
-        paint: { 'text-color': '#ffffff', 'text-halo-color': '#06121c', 'text-halo-width': 1.2 },
-      },
-      {
         id: 'break-labels', type: 'symbol', source: 'break-labels',
         layout: {
           'text-field': ['get', 'label'], 'text-font': ['Noto Sans Medium'], 'text-size': 14,
@@ -252,9 +283,9 @@ export function createMap(saved: ArrayBuffer | undefined) {
   map.touchZoomRotate.disableRotation();
   map.on('styleimagemissing', (e) => {
     if (e.id === 'pill' && !map.hasImage('pill')) addPill(map);
-    if (e.id === 'arrow' && !map.hasImage('arrow')) addArrow(map);
+    if (e.id.startsWith('flow')) addArrows(map);
   });
-  map.once('load', () => !map.hasImage('arrow') && addArrow(map));
+  map.once('load', () => addArrows(map));
   map.once('load', () => !map.hasImage('pill') && addPill(map));
   map.addControl(new maplibregl.ScaleControl({ unit: 'nautical' }), 'bottom-left');
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
