@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="apple-mobile-web-app-title" content="Breakline" />
+  <meta name="theme-color" content="#0b1520" />
+  <link rel="apple-touch-icon" href="icon.png" />
+  <title>Breakline</title>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="cross" hidden></div>
+  <div id="readout" hidden></div>
+  <div id="satnote" hidden></div>
+
+  <header id="toolbar">
+    <div class="group">
+      <span id="brand">BREAKLINE</span>
+      <button class="tool" id="layers-button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 21 8l-9 5-9-5z"/><path d="m3 12.500 9 5 9-5"/><path d="m3 17 9 5 9-5" opacity=".55"/></svg><span>Layers</span></button>
+      <button class="tool" id="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></svg><span>Download</span></button>
+      <button class="tool" id="waypoint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-6.200-6-11a6 6 0 0 1 12 0c0 4.800-6 11-6 11z"/><circle cx="12" cy="10" r="2.200"/></svg><span>Waypoint</span></button>
+      <button class="tool" id="measure"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 19v-6m0 6h6M19 5h-6m6 0v6"/></svg><span>Measure</span></button>
+    </div>
+    <div id="days"></div>
+    <div class="group end">
+      <button id="chip"></button>
+      <button class="tool" id="night-button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z"/></svg><span>Night</span></button>
+      <button class="tool" id="settings-button" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.200"/><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3M5.300 5.300l2.100 2.100M16.600 16.600l2.100 2.100M18.700 5.300l-2.100 2.100M7.400 16.600l-2.100 2.100"/><circle cx="12" cy="12" r="6.800"/></svg></button>
+    </div>
+  </header>
+
+  <div id="tools">
+    <button class="round" id="zoom-in" aria-label="Zoom in">+</button>
+    <button class="round" id="zoom-out" aria-label="Zoom out">−</button>
+    <button class="round" id="centre" aria-label="Centre on me"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></button>
+    <button class="round small" id="orient" aria-label="North up or course up">N-UP</button>
+    <div id="legend" hidden><div id="ramp"></div><div class="ticks"><span id="hi"></span><span id="mid"></span><span id="lo"></span></div></div>
+  </div>
+
+  <aside id="layers" class="sheet">
+    <section>
+      <label class="switch"><span>Sea height</span><input type="checkbox" id="height-on" /></label>
+      <input type="range" id="height-opacity" min="0" max="1" step="0.05" value="1" aria-label="Sea height opacity" />
+      <div class="note" id="height-date"></div>
+    </section>
+    <section>
+      <label class="switch"><span>Current</span><input type="checkbox" id="current-on" /></label>
+      <input type="range" id="current-opacity" min="0" max="1" step="0.05" value="1" aria-label="Current opacity" />
+      <div class="note" id="current-date"></div>
+    </section>
+    <section>
+      <label class="switch"><span>Chlorophyll lines</span><input type="checkbox" id="chl-on" /></label>
+      <input type="range" id="chl-opacity" min="0" max="1" step="0.05" value="1" aria-label="Chlorophyll lines opacity" />
+      <label class="switch"><span>Chlorophyll as colour</span><input type="checkbox" id="chl-colour" /></label>
+      <div class="note" id="chl-date"></div>
+    </section>
+    <section>
+      <label class="switch"><span>Latest satellite</span><input type="checkbox" id="sat-on" /></label>
+      <input type="range" id="sat-opacity" min="0" max="1" step="0.05" value="1" aria-label="Latest satellite opacity" />
+      <div class="note">Last 24 hours of real readings. Blank is cloud. Break lines stay from the daily map.</div>
+    </section>
+    <section>
+      <label class="switch"><span>Sea temperature</span><input type="checkbox" id="sst-on" checked /></label>
+      <input type="range" id="sst-opacity" min="0" max="1" step="0.05" value="1" aria-label="Sea temperature opacity" />
+    </section>
+    <section>
+      <label class="switch"><span>Temperature breaks</span><input type="checkbox" id="breaks-on" checked /></label>
+      <input type="range" id="breaks-opacity" min="0" max="1" step="0.05" value="1" aria-label="Temperature breaks opacity" />
+      <label class="stack">Break strength
+        <select id="strength">
+          <option value="strong">Strong only (1 °C or more)</option>
+          <option value="medium" selected>Strong + medium (0.5 °C+)</option>
+          <option value="all">All</option>
+        </select>
+      </label>
+    </section>
+    <section>
+      <label class="switch"><span>Isotherms</span><input type="checkbox" id="iso-on" checked /></label>
+      <input type="range" id="iso-opacity" min="0" max="1" step="0.05" value="1" aria-label="Isotherms opacity" />
+      <label class="stack">Temperatures (°C)<input type="text" id="levels" inputmode="decimal" placeholder="e.g. 19, 20.5" /></label>
+    </section>
+    <section>
+      <label class="switch"><span>Depth contours</span><input type="checkbox" id="depth-on" checked /></label>
+      <input type="range" id="depth-opacity" min="0" max="1" step="0.05" value="1" aria-label="Depth contours opacity" />
+    </section>
+    <section>
+      <label class="switch"><span>Seamarks (zoom in)</span><input type="checkbox" id="seamarks-on" checked /></label>
+      <input type="range" id="seamarks-opacity" min="0" max="1" step="0.05" value="1" aria-label="Seamarks (zoom in) opacity" />
+    </section>
+    <section>
+      <label class="switch"><span>Track</span><input type="checkbox" id="track-on" checked /></label>
+      <input type="range" id="track-opacity" min="0" max="1" step="0.05" value="1" aria-label="Track opacity" />
+    </section>
+  </aside>
+
+  <aside id="settings" class="sheet">
+    <label class="switch"><span>Screen stays on</span><input type="checkbox" id="awake" /></label>
+    <div id="awake-note" class="note"></div>
+    <button id="export">Export GPX</button>
+    <div id="export-note" class="note"></div>
+    <div class="note">Press and hold the chart to drop a waypoint.</div>
+  </aside>
+
+  <aside id="details" class="drop"></aside>
+
+  <footer id="databar">
+    <div class="box"><span>SOG</span><b id="sog"></b></div>
+    <div class="box"><span>COG</span><b id="cog"></b></div>
+    <div class="box sst"><span>SST AT BOAT</span><b id="boat-sst"></b></div>
+    <div class="box"><span>NEAREST BREAK</span><b id="nearest"></b></div>
+    <div class="box wide"><span>POSITION</span><button id="position"></button></div>
+    <div id="nav">Not for navigation</div>
+  </footer>
+  <div id="tint"></div>
+  <div id="helm">
+    <section id="helm-card" class="card">
+      <div class="label" id="helm-title">NEAREST BREAK</div>
+      <div class="huge"><b id="helm-distance">—</b><small>nm</small></div>
+      <div id="helm-course"></div>
+      <div class="pair">
+        <div><div class="label">SST HERE</div><b id="helm-here">—</b></div>
+        <div><div class="label">OVER BREAK</div><b id="helm-over">—</b></div>
+      </div>
+    </section>
+    <div id="helm-right">
+      <div class="stats">
+        <div class="card"><div class="label">SOG</div><b id="helm-sog">—</b></div>
+        <div class="card"><div class="label">COG</div><b id="helm-cog">—</b></div>
+      </div>
+      <div class="card scale"><div id="helm-data"></div><div class="bar"><span id="helm-lo"></span><i></i><span id="helm-hi"></span></div></div>
+    </div>
+    <div id="helm-actions">
+      <button id="mark-fish">Mark fish</button>
+      <button id="goto">Go to break</button>
+    </div>
+    <div id="helm-icons">
+      <div id="helm-nav">Not for navigation</div>
+      <button class="tool" id="helm-layers"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 21 8l-9 5-9-5z"/><path d="m3 12.500 9 5 9-5"/><path d="m3 17 9 5 9-5" opacity=".55"/></svg><span>Layers</span></button>
+      <button class="tool" id="helm-centre"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg><span>Centre</span></button>
+      <button class="tool" id="day-mode"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.900 4.900 7 7M17 17l2.100 2.100M19.100 4.900 17 7M7 17l-2.100 2.100"/></svg><span>Day mode</span></button>
+    </div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
