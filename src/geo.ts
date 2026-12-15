@@ -8,6 +8,8 @@ export interface Waypoint {
   lon: number;
   lat: number;
   time: number;
+  /** Trolling score at the spot when it was marked, if one could be worked out. */
+  score?: number;
 }
 
 const rad = (d: number) => (d * Math.PI) / 180;
@@ -103,10 +105,18 @@ export function duration(nm: number, knots: number): string {
 const escape = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const iso = (t: number) => new Date(t).toISOString();
 
-export function toGpx(waypoints: Waypoint[], tracks: { name: string; points: TrackPoint[] }[]): string {
+export function toGpx(
+  waypoints: Waypoint[],
+  tracks: { name: string; points: TrackPoint[] }[],
+  routes: { name: string; points: LonLat[] }[] = [],
+): string {
   const wpts = waypoints.map(
-    (w) => `<wpt lat="${w.lat.toFixed(6)}" lon="${w.lon.toFixed(6)}"><time>${iso(w.time)}</time><name>${escape(w.name)}</name></wpt>`,
+    (w) => `<wpt lat="${w.lat.toFixed(6)}" lon="${w.lon.toFixed(6)}"><time>${iso(w.time)}</time><name>${escape(w.name)}</name>` +
+      `${w.score === undefined ? '' : `<desc>Trolling score ${w.score}</desc>`}</wpt>`,
   );
+  const rtes = routes
+    .filter((r) => r.points.length > 1)
+    .map((r) => `<rte><name>${escape(r.name)}</name>${r.points.map(([lon, lat]) => `<rtept lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"/>`).join('')}</rte>`);
   const trks = tracks
     .filter((t) => t.points.length > 1)
     .map((t) => {
@@ -120,5 +130,5 @@ export function toGpx(waypoints: Waypoint[], tracks: { name: string; points: Tra
       }
       return `<trk><name>${escape(t.name)}</name>${segments.map((s) => `<trkseg>${s.join('')}</trkseg>`).join('')}</trk>`;
     });
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Breakline" xmlns="http://www.topografix.com/GPX/1/1">\n${[...wpts, ...trks].join('\n')}\n</gpx>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Breakline" xmlns="http://www.topografix.com/GPX/1/1">\n${[...wpts, ...rtes, ...trks].join('\n')}\n</gpx>\n`;
 }

@@ -127,3 +127,12 @@ input[type='text'] { -webkit-user-select: text; user-select: text; }
 .flowkey { padding: 6px 8px; border-radius: 6px; background: #1b6f8a; margin-top: 8px; }
 .flowkey span { display: block; height: 8px; background: linear-gradient(90deg, rgba(255,255,255,0.4), #ffebfa 25%, #ffaaeb 55%, #ff6ee1); clip-path: polygon(0 40%, 100% 0, 100% 100%, 0 60%); }
 .flowkey-labels { display: flex; justify-content: space-between; font-size: 12px; opacity: 0.8; }
+
+/* Best trolling areas settings. */
+.sheet .troll { border-top: 1px solid var(--line); border-bottom: 0; padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.sheet .troll h3 { margin: 0; font-size: 15px; }
+.sheet .troll .row { display: flex; justify-content: space-between; }
+.preset { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-bottom: 10px; }
+.preset input[type='text'] { flex: 1 1 100%; min-width: 0; }
+.preset input[type='number'] { width: 64px; }
+.preset button.small { width: 40px; flex: none; margin-left: auto; }

@@ -10,6 +10,8 @@ interface Found {
   near: NearestPoint;
   line: BreakFeature;
 }
+/** A break found from the boat, or a spot picked on the chart such as a trolling zone. */
+type Target = Found | { near: { point: LonLat }; line?: undefined; title: string };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -23,7 +25,7 @@ export function createHelm(
   breaks: { shown: () => BreakFeature[]; strong: () => BreakFeature[]; grid: () => Grid | undefined },
 ) {
   /** Fixed when "Go to break" is pressed, so the course does not jump about as the boat moves. */
-  let target: Found | undefined;
+  let target: Target | undefined;
   const button = $('goto');
 
   const temp = (at: LonLat) => {
@@ -33,7 +35,9 @@ export function createHelm(
   const degrees = (t: number | undefined) => (t === undefined ? '—' : `${t.toFixed(1)}°`);
 
   /** The water on the far side of the line from the boat. */
-  function over(from: LonLat, { near, line }: Found, here: number | undefined) {
+  function over(from: LonLat, found: Target, here: number | undefined) {
+    if (!found.line) return temp(found.near.point);
+    const { near, line } = found;
     const sampled = temp(beyond(from, near, 8)) ?? temp(beyond(from, near, 3));
     if (sampled !== undefined || here === undefined) return sampled;
     // Land on the far side: use the line's own figures.
@@ -58,12 +62,13 @@ export function createHelm(
     const found = boat && (target ?? nearest(boat.at, breaks.shown()));
     const nm = found && distanceNm(boat.at, found.near.point);
     const here = boat && temp(boat.at);
-    $('helm-title').textContent = target ? 'GO TO BREAK' : 'NEAREST BREAK';
+    $('helm-title').textContent = target?.line === undefined && target ? target.title : target ? 'GO TO BREAK' : 'NEAREST BREAK';
     $('helm-distance').textContent = nm === undefined ? '—' : nm.toFixed(1);
     $('helm-course').textContent = found
       ? `${bearingLabel(bearing(boat.at, found.near.point))} · ${duration(nm!, boat.sog)}`
       : boat ? 'No breaks on this day' : 'Waiting for GPS';
     $('helm-here').textContent = degrees(here);
+    $('helm-over-label').textContent = target && !target.line ? 'SST THERE' : 'OVER BREAK';
     $('helm-over').textContent = degrees(found && over(boat.at, found, here));
     $('helm-sog').textContent = boat ? boat.sog.toFixed(1) : '—';
     $('helm-cog').textContent = boat?.cog === undefined ? '—' : bearingLabel(boat.cog).slice(0, -1);
@@ -99,5 +104,14 @@ export function createHelm(
     }
   }
 
-  return { update, clear, toggle };
+  /** Head for a spot picked on the chart. Returns a message if there is no GPS. */
+  function goTo(point: LonLat, title: string): string | undefined {
+    if (!currentBoat()) return 'No GPS yet';
+    target = { near: { point }, title };
+    button.classList.add('on');
+    button.textContent = 'Stop going';
+    update();
+  }
+
+  return { update, clear, toggle, goTo, target: () => target?.near.point };
 }

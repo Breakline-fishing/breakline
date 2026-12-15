@@ -106,6 +106,10 @@ function style(key: string): maplibregl.StyleSpecification {
       'height-lines': geo(),
       currents: geo(),
       'current-arrows': geo(),
+      'troll-range': geo(),
+      'troll-labels': geo(),
+      'troll-run': geo(),
+      routes: geo(),
       breaks: geo(),
       isotherms: geo(),
       'break-labels': geo(),
@@ -118,6 +122,11 @@ function style(key: string): maplibregl.StyleSpecification {
     },
     layers: [
       { id: 'sea', type: 'background', paint: { 'background-color': '#0d2230' } },
+      // Trolling: water beyond the range, greyed. The zone shading is added later, just above this.
+      {
+        id: 'troll-range', type: 'fill', source: 'troll-range', filter: ['==', ['get', 'kind'], 'outside'],
+        layout: { visibility: 'none' }, paint: { 'fill-color': '#1a2230', 'fill-opacity': 0.55 },
+      },
       // Current lines sit under the land, so the coast trims them. The colour layers are added just below these.
       {
         id: 'current-glow', type: 'line', source: 'currents', filter: ['get', 'fast'],
@@ -227,6 +236,34 @@ function style(key: string): maplibregl.StyleSpecification {
         layout: {
           'text-field': ['get', 'label'], 'text-font': ['Noto Sans Medium'], 'text-size': 14,
           'icon-image': 'pill', 'icon-text-fit': 'both', 'icon-text-fit-padding': [1, 4, 1, 4],
+        },
+        paint: { 'text-color': '#ffffff' },
+      },
+      {
+        id: 'troll-range-edge', type: 'line', source: 'troll-range', filter: ['==', ['get', 'kind'], 'edge'],
+        layout: { visibility: 'none' }, paint: { 'line-color': '#ffffff', 'line-width': 1.5, 'line-opacity': 0.7, 'line-dasharray': [4, 3] },
+      },
+      {
+        id: 'routes', type: 'line', source: 'routes', layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#9b74ff', 'line-width': 3, 'line-dasharray': [2, 1.5] },
+      },
+      {
+        id: 'troll-run-casing', type: 'line', source: 'troll-run', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#06121c', 'line-width': 9 },
+      },
+      {
+        id: 'troll-run', type: 'line', source: 'troll-run', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#d2c2ff', 'line-width': 5 },
+      },
+      {
+        id: 'troll-label-dots', type: 'circle', source: 'troll-labels', layout: { visibility: 'none' },
+        paint: { 'circle-radius': 12, 'circle-color': '#9b74ff', 'circle-stroke-color': '#06121c', 'circle-stroke-width': 2 },
+      },
+      {
+        id: 'troll-label-text', type: 'symbol', source: 'troll-labels',
+        layout: {
+          visibility: 'none', 'text-field': ['to-string', ['get', 'rank']], 'text-font': ['Noto Sans Medium'], 'text-size': 15,
+          'text-allow-overlap': true, 'text-ignore-placement': true,
         },
         paint: { 'text-color': '#ffffff' },
       },

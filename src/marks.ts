@@ -29,7 +29,14 @@ const degrees = (t: number) => `${t.toFixed(1)} °C`;
 const range = (from: LonLat | undefined, to: LonLat) =>
   from ? `${distanceNm(from, to).toFixed(1)} nm ${bearingLabel(bearing(from, to))}` : 'no GPS yet';
 
-export async function startMarks(map: maplibregl.Map, read: (at: LonLat) => Reading) {
+export interface MarkOptions {
+  /** Takes over a tap first, for trolling zones and saved routes. */
+  tap?: (at: LonLat, point: { x: number; y: number }) => HTMLElement[] | undefined;
+  /** The trolling score at a spot, saved with fish marks. */
+  scoreAt?: (at: LonLat) => Promise<number | undefined>;
+}
+
+export async function startMarks(map: maplibregl.Map, read: (at: LonLat) => Reading, options: MarkOptions = {}) {
   let waypoints = (await get<Waypoint[]>('waypoints')) ?? [];
   const source = (id: string) => map.getSource(id) as maplibregl.GeoJSONSource;
 
@@ -114,7 +121,8 @@ export async function startMarks(map: maplibregl.Map, read: (at: LonLat) => Read
       hide();
       void save(waypoints.filter((o) => o.id !== w.id));
     };
-    show(at, [name, el('div', formatPosition(at, 'dm'), 'sub'), el('div', range(boatPosition(), at), 'sub'), remove], 0);
+    const score = w.score === undefined ? [] : [el('div', `Trolling score ${w.score} when marked`, 'sub')];
+    show(at, [name, el('div', formatPosition(at, 'dm'), 'sub'), el('div', range(boatPosition(), at), 'sub'), ...score, remove], 0);
   };
   const dropWaypoint = async ([lon, lat]: LonLat) => {
     let n = waypoints.length + 1;
@@ -131,7 +139,15 @@ export async function startMarks(map: maplibregl.Map, read: (at: LonLat) => Read
     let n = 1;
     while (waypoints.some((w) => w.name === `Fish ${n}`)) n++;
     const name = `Fish ${n}`;
-    await save([...waypoints, { id: crypto.randomUUID(), name, lon: at[0], lat: at[1], time: Date.now() }]);
+    const id = crypto.randomUUID();
+    await save([...waypoints, { id, name, lon: at[0], lat: at[1], time: Date.now() }]);
+    // The trolling score is added once it is worked out, so it never holds up the mark.
+    void options.scoreAt?.(at).then(
+      async (score) => {
+        if (score !== undefined) await save(waypoints.map((o) => (o.id === id ? { ...o, score } : o)));
+      },
+      () => {},
+    );
     show(at, [el('div', `${name} marked`, 'big'), el('div', formatPosition(at, 'dm'), 'sub')], 4);
     return true;
   };
@@ -212,6 +228,8 @@ export async function startMarks(map: maplibregl.Map, read: (at: LonLat) => Read
     const mark = near(22, ['waypoints'])[0];
     const w = mark && waypoints.find((o) => o.id === mark.properties.id);
     if (w) return showWaypoint(w);
+    const taken = options.tap?.(at, e.point);
+    if (taken) return show(at, taken, 0);
 
     const { temp, gradient, satellite, extra = [] } = read(at);
     const content = satellite
@@ -250,9 +268,10 @@ export async function startMarks(map: maplibregl.Map, read: (at: LonLat) => Read
       const tracks = [];
       for (const key of await keys('track:')) tracks.push({ name: `Track ${key.slice(6)}`, points: (await get<TrackPoint[]>(key)) ?? [] });
       const days = tracks.filter((t) => t.points.length > 1).length;
-      if (!waypoints.length && !days) return void (note.textContent = 'No waypoints or track to export yet.');
-      file = new File([toGpx(waypoints, tracks)], `breakline-${new Date().toLocaleDateString('en-CA')}.gpx`, { type: 'application/gpx+xml' });
-      note.textContent = `${waypoints.length} waypoint(s), ${days} day(s) of track.`;
+      const routes = (await get<{ name: string; points: LonLat[] }[]>('routes')) ?? [];
+      if (!waypoints.length && !days && !routes.length) return void (note.textContent = 'No waypoints or track to export yet.');
+      file = new File([toGpx(waypoints, tracks, routes)], `breakline-${new Date().toLocaleDateString('en-CA')}.gpx`, { type: 'application/gpx+xml' });
+      note.textContent = `${waypoints.length} waypoint(s), ${routes.length ? `${routes.length} route(s), ` : ''}${days} day(s) of track.`;
       button.dataset.ready = 'yes';
       button.textContent = 'Save GPX file';
       return;

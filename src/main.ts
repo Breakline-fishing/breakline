@@ -20,6 +20,7 @@ import { fastSpots, sample, streamlines, type View } from './currents';
 import { fetchGrid, latestTime } from './noaa';
 import { gradientAt, toCelsius, toLonLat, underCoast, valueAt, visibleRange, type Grid } from './sst';
 import { NIGHT_PALETTE, PALETTE, SstLayer } from './sstLayer';
+import { createTrolling } from './trolling';
 import { get, put, type Trip } from './store';
 
 registerSW({ immediate: true });
@@ -197,6 +198,8 @@ const shownLines = (): BreakCollection['features'] =>
     (f) => strength() === 'all' || f.properties.class === 'strong' || (strength() === 'medium' && f.properties.class === 'medium'),
   );
 
+let trolling: ReturnType<typeof createTrolling> | undefined;
+
 const helm = createHelm(map, {
   shown: shownLines,
   strong: () => (shownDay()?.breaks?.features ?? []).filter((f) => f.properties.class === 'strong'),
@@ -266,6 +269,7 @@ function showDay() {
   drawBreaks();
   drawIsotherms();
   drawCurrents();
+  trolling?.refresh();
   void showStatus();
 }
 
@@ -584,9 +588,21 @@ map.on('load', async () => {
   // Touching the chart closes any open panel.
   map.on('click', () => openPanel(undefined));
   await ensureBreaks();
+  let marks: Awaited<ReturnType<typeof startMarks>> | undefined;
+  trolling = createTrolling(
+    map,
+    {
+      day: shownDay,
+      others: () => (trip?.days ?? []).filter((_, i) => i !== day).flatMap((d) => (d.breaks ? [d.breaks] : [])),
+      current: shownCurrent,
+      dayName,
+    },
+    helm,
+    () => marks,
+  );
   drawOcean();
   showDay();
-  const marks = await startMarks(map, read);
+  const shown = (marks = await startMarks(map, read, { tap: trolling.tap, scoreAt: trolling.scoreAt }));
   const boat = await startGps(map, (problem) => {
     gpsProblem = problem;
     updateBar();
@@ -598,7 +614,7 @@ map.on('load', async () => {
   const say = (text: string) => {
     const c = map.getCenter();
     const note = Object.assign(document.createElement('div'), { textContent: text, className: 'big' });
-    marks.show(currentBoat()?.at ?? [c.lng, c.lat], [note], 4);
+    shown.show(currentBoat()?.at ?? [c.lng, c.lat], [note], 4);
   };
   $('night-button').addEventListener('click', () => {
     setNight(true);
@@ -609,10 +625,10 @@ map.on('load', async () => {
     if (!boat.centre()) say('No GPS yet');
   });
   $('mark-fish').addEventListener('click', async () => {
-    if (!(await marks.markFish())) say('No GPS yet');
+    if (!(await shown.markFish())) say('No GPS yet');
   });
   $('goto').addEventListener('click', () => {
-    marks.hide();
+    shown.hide();
     const problem = helm.toggle();
     if (problem) say(problem);
   });

@@ -34,6 +34,18 @@ describe('GPX', () => {
     expect(gpx.match(/<trkseg>/g)).toHaveLength(2);
     expect(gpx.match(/<trkpt /g)).toHaveLength(3);
   });
+  it('adds routes and the trolling score of fish marks', () => {
+    const withRoute = toGpx(
+      [{ id: 'b', name: 'Fish 1', lon: 175, lat: -36, time: t, score: 72 }],
+      [],
+      [{ name: 'Run 1', points: [[175, -36], [175.1, -36.05]] }],
+    );
+    expect(withRoute).toContain('<desc>Trolling score 72</desc>');
+    expect(withRoute).toContain('<rte><name>Run 1</name><rtept lat="-36.000000" lon="175.000000"/>');
+    expect(withRoute.match(/<rtept /g)).toHaveLength(2);
+    expect(gpx).not.toContain('<rte>');
+    expect(gpx).not.toContain('<desc>');
+  });
 });
 
 describe('screen formats and nearest break', () => {
