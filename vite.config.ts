@@ -19,7 +19,7 @@ export default defineConfig({
       },
       workbox: {
         // App shell, fonts and seamarks. The base map and temperature data go to IndexedDB via the download button.
-        globPatterns: ['**/*.{js,mjs,css,html,png,pbf,geojson,webmanifest,woff2}'],
+        globPatterns: ['**/*.{js,mjs,css,html,png,pbf,geojson,bin,webmanifest,woff2}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
       },
     }),

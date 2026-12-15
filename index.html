@@ -121,13 +121,18 @@
       <label class="stack"><span class="row">Near a strong break<b id="w-breaks-value"></b></span><input type="range" id="w-breaks" min="0" max="100" step="5" /></label>
       <label class="stack"><span class="row">Current edges<b id="w-currents-value"></b></span><input type="range" id="w-currents" min="0" max="100" step="5" /></label>
       <label class="stack"><span class="row">Break stays put<b id="w-stable-value"></b></span><input type="range" id="w-stable" min="0" max="100" step="5" /></label>
+      <label class="stack"><span class="row">Shelf edge and drop-offs<b id="w-depth-value"></b></span><input type="range" id="w-depth" min="0" max="100" step="5" /></label>
       <button id="troll-reset">Reset to defaults</button>
-      <div class="note">Depth is not used: only depth lines are downloaded, not depths.</div>
-      <label class="switch"><span>Max range</span><input type="checkbox" id="range-on" /></label>
-      <label class="stack">Range (nm)<input type="number" id="range-nm" inputmode="decimal" min="1" step="1" /></label>
-      <button id="range-boat">Start from boat</button>
-      <button id="range-centre">Start from map centre</button>
-      <div class="note" id="range-note"></div>
+      <h3>From Whitianga</h3>
+      <label class="stack">Max range by sea, round land (nm)<input type="number" id="home-max" inputmode="decimal" min="5" max="120" step="1" /></label>
+      <label class="stack">Minimum distance offshore (nm)<input type="number" id="home-offshore" inputmode="decimal" min="0" max="20" step="0.5" /></label>
+      <label class="switch"><span>Nearer water ranks higher</span><input type="checkbox" id="home-penalty" /></label>
+      <div class="note">Water beyond the range is greyed out. Marine reserves and High Protection Areas are never recommended.</div>
+      <h3>Local grounds</h3>
+      <div class="note">Water near these gets a few extra points. Name, position (°S, °E) and radius (nm).</div>
+      <div id="troll-grounds"></div>
+      <button id="ground-add">Add ground at map centre</button>
+      <button id="ground-reset">Reset grounds</button>
     </section>
   </aside>
 

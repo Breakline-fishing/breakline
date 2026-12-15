@@ -30,6 +30,25 @@ function breakWidth(extra: number): maplibregl.ExpressionSpecification {
   return ['interpolate', ['linear'], ['zoom'], 6, at(0.9), 8, at(1), 13, at(1.6)];
 }
 
+/** Thin diagonal lines for no-go areas. */
+function addHatch(map: maplibregl.Map) {
+  const size = 16;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = 'rgba(255, 90, 90, 0.12)';
+  ctx.fillRect(0, 0, size, size);
+  ctx.strokeStyle = 'rgba(255, 200, 200, 0.6)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (const o of [-size, 0, size]) {
+    ctx.moveTo(o, size);
+    ctx.lineTo(o + size, 0);
+  }
+  ctx.stroke();
+  map.addImage('hatch', ctx.getImageData(0, 0, size, size), { pixelRatio: 2 });
+}
+
 /** A small dark rounded label that stretches to fit its text. */
 function addPill(map: maplibregl.Map) {
   const canvas = document.createElement('canvas');
@@ -106,7 +125,12 @@ function style(key: string): maplibregl.StyleSpecification {
       'height-lines': geo(),
       currents: geo(),
       'current-arrows': geo(),
-      'troll-range': geo(),
+      'no-go': {
+        type: 'geojson', data: asset('no-go.geojson'),
+        attribution: 'Marine reserves and protection areas: DOC, CC BY 4.0 · Trolling depth: NOAA NCEI ETOPO 2022',
+      },
+      'troll-grounds': geo(),
+      'troll-home': geo(),
       'troll-labels': geo(),
       'troll-run': geo(),
       routes: geo(),
@@ -122,10 +146,15 @@ function style(key: string): maplibregl.StyleSpecification {
     },
     layers: [
       { id: 'sea', type: 'background', paint: { 'background-color': '#0d2230' } },
-      // Trolling: water beyond the range, greyed. The zone shading is added later, just above this.
+      // Trolling: marine reserves and High Protection Areas, hatched. The colour layers and the trolling
+      // zones are added just below this.
       {
-        id: 'troll-range', type: 'fill', source: 'troll-range', filter: ['==', ['get', 'kind'], 'outside'],
-        layout: { visibility: 'none' }, paint: { 'fill-color': '#1a2230', 'fill-opacity': 0.55 },
+        id: 'no-go-fill', type: 'fill', source: 'no-go', layout: { visibility: 'none' },
+        paint: { 'fill-pattern': 'hatch' },
+      },
+      {
+        id: 'no-go-line', type: 'line', source: 'no-go', layout: { visibility: 'none' },
+        paint: { 'line-color': '#ffd0d0', 'line-width': 1.2, 'line-opacity': 0.8 },
       },
       // Current lines sit under the land, so the coast trims them. The colour layers are added just below these.
       {
@@ -240,19 +269,47 @@ function style(key: string): maplibregl.StyleSpecification {
         paint: { 'text-color': '#ffffff' },
       },
       {
-        id: 'troll-range-edge', type: 'line', source: 'troll-range', filter: ['==', ['get', 'kind'], 'edge'],
-        layout: { visibility: 'none' }, paint: { 'line-color': '#ffffff', 'line-width': 1.5, 'line-opacity': 0.7, 'line-dasharray': [4, 3] },
+        id: 'no-go-label', type: 'symbol', source: 'no-go',
+        layout: {
+          visibility: 'none', 'text-field': ['concat', ['get', 'name'], '\nno fishing'], 'text-font': ['Noto Sans Italic'], 'text-size': 12,
+          'symbol-placement': 'point', 'text-max-width': 9,
+        },
+        paint: { 'text-color': '#ffe0e0', 'text-halo-color': '#06121c', 'text-halo-width': 1.5 },
+      },
+      {
+        id: 'troll-grounds-line', type: 'line', source: 'troll-grounds', filter: ['==', ['geometry-type'], 'LineString'],
+        layout: { visibility: 'none' }, paint: { 'line-color': '#ffffff', 'line-width': 1.2, 'line-opacity': 0.75, 'line-dasharray': [3, 3] },
+      },
+      {
+        id: 'troll-grounds-label', type: 'symbol', source: 'troll-grounds', filter: ['==', ['geometry-type'], 'Point'],
+        layout: { visibility: 'none', 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Medium'], 'text-size': 12, 'text-anchor': 'top' },
+        paint: { 'text-color': '#ffffff', 'text-halo-color': '#06121c', 'text-halo-width': 1.5 },
+      },
+      {
+        id: 'troll-home', type: 'symbol', source: 'troll-home',
+        layout: {
+          visibility: 'none', 'text-field': ['concat', '⚓ ', ['get', 'name']], 'text-font': ['Noto Sans Medium'], 'text-size': 13,
+          'text-anchor': 'right', 'text-offset': [-0.4, 0], 'text-allow-overlap': true,
+        },
+        paint: { 'text-color': '#ffffff', 'text-halo-color': '#06121c', 'text-halo-width': 2 },
       },
       {
         id: 'routes', type: 'line', source: 'routes', layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': '#9b74ff', 'line-width': 3, 'line-dasharray': [2, 1.5] },
       },
       {
-        id: 'troll-run-casing', type: 'line', source: 'troll-run', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+        id: 'troll-transit', type: 'line', source: 'troll-run', filter: ['==', ['get', 'kind'], 'transit'],
+        layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#ffffff', 'line-width': 2.5, 'line-dasharray': [2, 2] },
+      },
+      {
+        id: 'troll-run-casing', type: 'line', source: 'troll-run', filter: ['!=', ['get', 'kind'], 'transit'],
+        layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': '#06121c', 'line-width': 9 },
       },
       {
-        id: 'troll-run', type: 'line', source: 'troll-run', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+        id: 'troll-run', type: 'line', source: 'troll-run', filter: ['!=', ['get', 'kind'], 'transit'],
+        layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': '#d2c2ff', 'line-width': 5 },
       },
       {
@@ -264,6 +321,15 @@ function style(key: string): maplibregl.StyleSpecification {
         layout: {
           visibility: 'none', 'text-field': ['to-string', ['get', 'rank']], 'text-font': ['Noto Sans Medium'], 'text-size': 15,
           'text-allow-overlap': true, 'text-ignore-placement': true,
+        },
+        paint: { 'text-color': '#ffffff' },
+      },
+      {
+        id: 'troll-label-info', type: 'symbol', source: 'troll-labels',
+        layout: {
+          visibility: 'none', 'text-field': ['get', 'info'], 'text-font': ['Noto Sans Medium'], 'text-size': 13,
+          'text-anchor': 'left', 'text-offset': [1.3, 0], 'icon-image': 'pill', 'icon-text-fit': 'both',
+          'icon-text-fit-padding': [1, 5, 1, 5], 'text-allow-overlap': true, 'icon-allow-overlap': true,
         },
         paint: { 'text-color': '#ffffff' },
       },
@@ -320,6 +386,7 @@ export function createMap(saved: ArrayBuffer | undefined) {
   map.touchZoomRotate.disableRotation();
   map.on('styleimagemissing', (e) => {
     if (e.id === 'pill' && !map.hasImage('pill')) addPill(map);
+    if (e.id === 'hatch' && !map.hasImage('hatch')) addHatch(map);
     if (e.id.startsWith('flow')) addArrows(map);
   });
   map.once('load', () => addArrows(map));

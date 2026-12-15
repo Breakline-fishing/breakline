@@ -4,6 +4,7 @@ import type { Current } from './copernicus';
 import { isotherm, smooth } from './fronts';
 import type { LonLat } from './geo';
 import { NODATA, toLonLat, type Grid } from './sst';
+import { depthAt, noGoAt, type Depth, type Ground, type HomeSettings, type NoGoArea } from './whitianga';
 
 export interface Preset {
   name: string;
@@ -21,13 +22,12 @@ export interface Weights {
   breaks: number;
   currents: number;
   stable: number;
+  /** Near the shelf edge or a steep drop-off. Skipped where there is no depth. */
+  depth: number;
 }
-export const WEIGHTS: Weights = { temp: 35, breaks: 30, currents: 20, stable: 15 };
-export interface Range {
-  lon: number;
-  lat: number;
-  nm: number;
-}
+export const WEIGHTS: Weights = { temp: 35, breaks: 30, currents: 20, stable: 15, depth: 15 };
+/** The home port and how far out to look from it. */
+export type Home = HomeSettings & { lon: number; lat: number };
 
 export interface ScoreInput {
   grid: Grid;
@@ -37,7 +37,10 @@ export interface ScoreInput {
   current?: Current;
   preset: Preset;
   weights: Weights;
-  range?: Range;
+  home?: Home;
+  grounds?: Ground[];
+  noGo?: NoGoArea[];
+  depth?: Depth;
 }
 
 /** Why a spot scored as it did. */
@@ -56,6 +59,17 @@ export interface Why {
   /** Downloaded days with a break in about the same place, this day included. */
   stableDays: number;
   days: number;
+  /** Distance by sea from the home port, going round land. */
+  homeNm?: number;
+  /** Distance to the nearest land. */
+  offshoreNm?: number;
+  /** Metres below sea level, and how steeply the bottom falls away (metres per km). */
+  depthM?: number;
+  slope?: number;
+  /** Points added for a local ground, and taken off for the distance from home. */
+  ground?: string;
+  groundPoints: number;
+  penalty: number;
 }
 export interface Zone {
   /** 1 = best. */
@@ -77,11 +91,14 @@ export interface ScoreResult {
   zone: Uint16Array;
   threshold: number;
   zones: Zone[];
+  /** Distance by sea from home for each cell, NaN where it cannot be reached; and the water cell next to home. */
+  homeNm?: Float32Array;
+  start?: number;
 }
 
-/** Highlight the top part of the water, but never water scoring under this: target temperature alone is not enough. */
+/** Highlight the top part of the water in range, but never water scoring under this: target temperature alone is not enough. */
 export const TOP_SHARE = 0.1;
-export const MIN_SCORE = 55;
+export const MIN_SCORE = 40;
 /** Breaks smaller than this (°C across) are left out, as they are on the map by default. */
 const MIN_JUMP = 0.5;
 const shown = (c: BreakCollection): BreakCollection => ({ ...c, features: c.features.filter((f) => f.properties.jump >= MIN_JUMP) });
@@ -90,6 +107,9 @@ const MIN_CELLS = 30;
 /** Breaks this close on another day count as "in the same place". */
 const SAME_PLACE_KM = 3.7;
 const KM_PER_NM = 1.852;
+/** Most points a local ground adds, and most taken off at the end of the range. */
+export const GROUND_POINTS = 8;
+export const PENALTY_POINTS = 10;
 
 const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 
@@ -105,6 +125,123 @@ export function breakProfile(nm: number) {
 
 /** Steeper breaks count for more: 0.05 °C/km is faint, 0.25 °C/km or more counts in full. */
 export const steepness = (gradient: number) => clamp((gradient - 0.05) / 0.2, 0.15, 1);
+
+/** 1 around the shelf edge (150–250 m), and where the bottom drops away at 60 m per km or more. */
+export function depthScore(metres: number, slope: number) {
+  const shelf = metres < 150 ? clamp((metres - 100) / 50) : metres <= 250 ? 1 : clamp(1 - (metres - 250) / 150);
+  const drop = clamp((slope - 15) / 45);
+  return Math.max(shelf, drop);
+}
+
+/** How steeply the bottom slopes at each depth cell, in metres per km. */
+function slopes(d: Depth) {
+  const { width: w, height: h } = d;
+  const out = new Float32Array(w * h);
+  const kmY = d.step * 111.195;
+  for (let y = 0; y < h; y++) {
+    const kmX = kmY * Math.cos(((d.north - (y + 0.5) * d.step) * Math.PI) / 180);
+    for (let x = 0; x < w; x++) {
+      const at = (xx: number, yy: number) => d.values[Math.min(h - 1, Math.max(0, yy)) * w + Math.min(w - 1, Math.max(0, xx))];
+      out[y * w + x] = Math.hypot((at(x + 1, y) - at(x - 1, y)) / (2 * kmX), (at(x, y + 1) - at(x, y - 1)) / (2 * kmY));
+    }
+  }
+  return out;
+}
+
+/** Steps to the 16 nearest cells, so distances come out within about 3% of straight in open water. */
+const MOVES = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1], [-2, -1], [-1, -2], [1, -2], [2, -1], [2, 1], [1, 2], [-1, 2], [-2, 1]];
+
+/**
+ * Distance by sea from home to every water cell, going round land (8 directions), in nm.
+ * Only cells that could be within reach are looked at. NaN where it cannot be reached.
+ */
+export function seaDistance(water: Uint8Array, grid: Pick<Grid, 'width' | 'height' | 'west' | 'north' | 'step'>, home: { lon: number; lat: number }, maxNm: number) {
+  const { width: w, height: h } = grid;
+  const dist = new Float32Array(w * h).fill(NaN);
+  const hx = Math.floor((home.lon - grid.west) / grid.step);
+  const hy = Math.floor((grid.north - home.lat) / grid.step);
+  const kmY = grid.step * 111.195;
+  const reach = Math.ceil((maxNm * KM_PER_NM * 1.05) / (kmY * Math.cos((home.lat * Math.PI) / 180))) + 2;
+  const x0 = Math.max(0, hx - reach);
+  const x1 = Math.min(w - 1, hx + reach);
+  const y0 = Math.max(0, hy - reach);
+  const y1 = Math.min(h - 1, hy + reach);
+  // The water cell nearest the wharf, which may sit in a harbour too small for the grid.
+  let start = -1;
+  let best = Infinity;
+  for (let r = 0; r <= 15 && start < 0; r++)
+    for (let y = hy - r; y <= hy + r; y++)
+      for (let x = hx - r; x <= hx + r; x++) {
+        if (x < x0 || y < y0 || x > x1 || y > y1 || !water[y * w + x]) continue;
+        const [lon, lat] = toLonLat(grid as Grid, x + 0.5, y + 0.5);
+        const d = nmBetween([home.lon, home.lat], [lon, lat]);
+        if (d < best) (best = d), (start = y * w + x);
+      }
+  if (start < 0) return { dist, start };
+  // Dijkstra with a binary heap.
+  const heap: number[] = [];
+  const key = (i: number) => dist[i];
+  const push = (i: number) => {
+    heap.push(i);
+    for (let k = heap.length - 1; k > 0; ) {
+      const p = (k - 1) >> 1;
+      if (key(heap[p]) <= key(heap[k])) break;
+      [heap[p], heap[k]] = [heap[k], heap[p]];
+      k = p;
+    }
+  };
+  const pop = () => {
+    const top = heap[0];
+    const last = heap.pop()!;
+    if (heap.length) {
+      heap[0] = last;
+      for (let k = 0; ; ) {
+        const l = 2 * k + 1;
+        const r = l + 1;
+        let m = k;
+        if (l < heap.length && key(heap[l]) < key(heap[m])) m = l;
+        if (r < heap.length && key(heap[r]) < key(heap[m])) m = r;
+        if (m === k) break;
+        [heap[m], heap[k]] = [heap[k], heap[m]];
+        k = m;
+      }
+    }
+    return top;
+  };
+  const done = new Uint8Array(w * h);
+  dist[start] = best;
+  push(start);
+  while (heap.length) {
+    const i = pop();
+    if (done[i]) continue;
+    done[i] = 1;
+    if (dist[i] > maxNm * 1.05) continue;
+    const x = i % w;
+    const y = Math.floor(i / w);
+    const kmX = kmY * Math.cos(((grid.north - (y + 0.5) * grid.step) * Math.PI) / 180);
+    for (const [dx, dy] of MOVES) {
+        const xx = x + dx;
+        const yy = y + dy;
+        if (xx < x0 || yy < y0 || xx > x1 || yy > y1) continue;
+        const j = yy * w + xx;
+        if (!water[j] || done[j]) continue;
+        // No cutting a corner across land: the cells the move passes beside must be water.
+        if (Math.abs(dx) === 1 && Math.abs(dy) === 1 && !water[y * w + xx] && !water[yy * w + x]) continue;
+        if (Math.abs(dx) + Math.abs(dy) === 3) {
+          const sx = Math.sign(dx);
+          const sy = Math.sign(dy);
+          const a = Math.abs(dx) === 2 ? water[y * w + x + sx] && water[yy * w + x + sx] : water[(y + sy) * w + x] && water[(y + sy) * w + xx];
+          if (!a) continue;
+        }
+        const d = dist[i] + Math.hypot(dx * kmX, dy * kmY) / KM_PER_NM;
+        if (!(d >= dist[j])) {
+          dist[j] = d;
+          push(j);
+        }
+      }
+  }
+  return { dist, start };
+}
 
 /**
  * For every cell, the nearest of the marked cells and how far away it is in km.
@@ -232,7 +369,7 @@ const nmBetween = (a: LonLat, b: LonLat) => {
 
 export function scoreWater(given: ScoreInput): ScoreResult {
   const input = { ...given, breaks: shown(given.breaks), others: given.others.map(shown) };
-  const { grid, preset, weights, range } = input;
+  const { grid, preset, weights, home } = input;
   const { width: w, height: h } = grid;
   const n = w * h;
   const midRow = h / 2;
@@ -262,8 +399,37 @@ export function scoreWater(given: ScoreInput): ScoreResult {
   const { from, dist } = nearestMark(marks, w, h, kmX, kmY);
 
   const edges = input.current && currentEdges(input.current);
-  const total = weights.temp + weights.breaks + weights.currents + weights.stable || 1;
   const others = input.others.length;
+
+  // Where the boat can go: water on the temperature grid that the depth grid does not call land.
+  const depth = input.depth;
+  const slope = depth && slopes(depth);
+  const sampleDepth = (lon: number, lat: number) => {
+    if (!depth) return undefined;
+    const x = Math.floor((lon - depth.west) / depth.step);
+    const y = Math.floor((depth.north - lat) / depth.step);
+    if (x < 0 || y < 0 || x >= depth.width || y >= depth.height) return undefined;
+    return { metres: -depth.values[y * depth.width + x], slope: slope![y * depth.width + x] };
+  };
+  const water = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (Number.isNaN(temps[i])) continue;
+    const [lon, lat] = toLonLat(grid, (i % w) + 0.5, Math.floor(i / w) + 0.5);
+    const d = depth && depthAt(depth, lon, lat);
+    water[i] = d === undefined || d > 0 ? 1 : 0;
+  }
+  const sea = home && seaDistance(water, grid, home, home.maxNm);
+  const offshore = home && nearestMark(water.map((v) => (v ? 0 : 1)), w, h, kmX, kmY).dist;
+  const noGo = input.noGo ?? [];
+  const grounds = input.grounds ?? [];
+  const inRange = (i: number) => !sea || sea.dist[i] <= home!.maxNm;
+  // In range, but never to be recommended.
+  const barred = (i: number) => {
+    if (!home) return false;
+    if (offshore![i] / KM_PER_NM < home.minOffshoreNm) return true;
+    const [lon, lat] = toLonLat(grid, (i % w) + 0.5, Math.floor(i / w) + 0.5);
+    return !!noGoAt(noGo, lon, lat);
+  };
 
   const score = new Uint8Array(n).fill(255);
   const parts = (i: number): Why & { value: number } => {
@@ -279,12 +445,35 @@ export function scoreWater(given: ScoreInput): ScoreResult {
     const edge = edges ? blend(edges, input.current!.u, lon, lat) : 0;
     const aligned = edge >= 0.5 && near >= 0.5;
     const currentPart = clamp(edge * (0.75 + 0.5 * near));
+    const bottom = sampleDepth(lon, lat);
+    const depthPart = bottom && bottom.metres > 0 ? depthScore(bottom.metres, bottom.slope) : undefined;
+    const useDepth = depthPart !== undefined ? weights.depth : 0;
+    const total = weights.temp + weights.breaks + weights.currents + weights.stable + useDepth || 1;
     let value =
-      (weights.temp * fit + weights.breaks * breakPart + weights.currents * currentPart + weights.stable * stablePart) / total;
+      (weights.temp * fit + weights.breaks * breakPart + weights.currents * currentPart + weights.stable * stablePart + useDepth * (depthPart ?? 0)) /
+      total;
+    value *= 100;
+    // A local ground close by adds a little, fading out over a mile past its edge.
+    let ground: string | undefined;
+    let groundPoints = 0;
+    for (const g of grounds) {
+      const points = GROUND_POINTS * clamp(1 - (nmBetween([g.lon, g.lat], [lon, lat]) - g.radiusNm));
+      if (points > groundPoints) (groundPoints = points), (ground = g.name);
+    }
+    const homeNm = sea && sea.dist[i];
+    const penalty = home?.penalty && homeNm !== undefined && !Number.isNaN(homeNm) ? (PENALTY_POINTS * homeNm) / home.maxNm : 0;
+    value += groundPoints - penalty;
     // Water well outside the chosen temperatures never counts.
     if (weights.temp > 0 && fit === 0) value = 0;
     return {
-      value: Math.round(value * 100),
+      value: Math.round(clamp(value, 0, 100)),
+      homeNm: homeNm !== undefined && !Number.isNaN(homeNm) ? homeNm : undefined,
+      offshoreNm: offshore ? offshore[i] / KM_PER_NM : undefined,
+      depthM: bottom?.metres,
+      slope: bottom?.slope,
+      ground: groundPoints >= 1 ? ground : undefined,
+      groundPoints: Math.round(groundPoints),
+      penalty: Math.round(penalty),
       temp: temps[i],
       fit,
       breakNm: Number.isFinite(nm) ? nm : undefined,
@@ -296,17 +485,19 @@ export function scoreWater(given: ScoreInput): ScoreResult {
       days: others + 1,
     };
   };
-  const inRange = (i: number) => {
-    if (!range) return true;
-    return nmBetween([range.lon, range.lat], toLonLat(grid, (i % w) + 0.5, Math.floor(i / w) + 0.5)) <= range.nm;
-  };
   const raw = new Float32Array(n).fill(NaN);
-  for (let i = 0; i < n; i++) if (!Number.isNaN(temps[i]) && inRange(i)) raw[i] = parts(i).value;
+  const off = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (!water[i] || !inRange(i)) continue;
+    if (barred(i)) off[i] = 1;
+    else raw[i] = parts(i).value;
+  }
   // Blended over a couple of km, so the zones are whole patches rather than speckle.
   const blended = smooth(raw, w, h, 2);
   const counted: number[] = [];
   for (let i = 0; i < n; i++) {
-    if (Number.isNaN(blended[i])) continue;
+    if (off[i]) score[i] = 0;
+    if (Number.isNaN(blended[i]) || off[i] || Number.isNaN(raw[i])) continue;
     score[i] = Math.round(blended[i]);
     counted.push(score[i]);
   }
@@ -347,7 +538,10 @@ export function scoreWater(given: ScoreInput): ScoreResult {
     const { value: _raw, ...why } = parts(best);
     return { rank: k + 1, score: score[best], at: toLonLat(grid, (best % w) + 0.5, Math.floor(best / w) + 0.5), cells: cells.length, why };
   });
-  return { width: w, height: h, west: grid.west, north: grid.north, step: grid.step, score, zone, threshold, zones };
+  return {
+    width: w, height: h, west: grid.west, north: grid.north, step: grid.step, score, zone, threshold, zones,
+    homeNm: sea?.dist, start: sea?.start,
+  };
 }
 
 /** The cell of a position, or -1 outside the grid. */
@@ -437,4 +631,63 @@ export function planRun(result: ScoreResult, rank: number, grid: Grid, breaks: B
   const edges = isotherm(soft, grid.width, grid.height, level).map((l) => l.map(([x, y]) => toLonLat(grid, x, y)));
   const piece = piecesInside(edges, inside)[0];
   return piece && trim(piece, zone.at, 12);
+}
+
+/**
+ * The way by sea from home to a spot: back down the distances to the water by the wharf, then straightened
+ * wherever a straight line stays on water that can be reached. Starts at the wharf itself.
+ */
+export function routeFromHome(r: ScoreResult, home: LonLat, to: LonLat): LonLat[] | undefined {
+  const { homeNm, start } = r;
+  if (!homeNm || start === undefined || start < 0) return undefined;
+  const { width: w, height: h } = r;
+  const ok = (i: number) => i >= 0 && !Number.isNaN(homeNm[i]);
+  const centre = (i: number): LonLat => [r.west + (i % w) * r.step, r.north - Math.floor(i / w) * r.step];
+  // The reachable cell nearest the spot.
+  let c = cellAt(r, to[0], to[1]);
+  if (!ok(c)) {
+    let best = Infinity;
+    const cx = Math.round((to[0] - r.west) / r.step);
+    const cy = Math.round((r.north - to[1]) / r.step);
+    for (let dy = -4; dy <= 4; dy++)
+      for (let dx = -4; dx <= 4; dx++) {
+        const x = cx + dx;
+        const y = cy + dy;
+        if (x < 0 || y < 0 || x >= w || y >= h || !ok(y * w + x) || dx * dx + dy * dy >= best) continue;
+        best = dx * dx + dy * dy;
+        c = y * w + x;
+      }
+    if (!ok(c)) return undefined;
+  }
+  const cells = [c];
+  while (c !== start && cells.length < 5000) {
+    let next = -1;
+    const x = c % w;
+    const y = Math.floor(c / w);
+    for (const [dx, dy] of MOVES) {
+      const j = (y + dy) * w + (x + dx);
+      if (x + dx >= 0 && y + dy >= 0 && x + dx < w && y + dy < h && ok(j) && homeNm[j] < (next < 0 ? homeNm[c] : homeNm[next])) next = j;
+    }
+    if (next < 0) break;
+    cells.push((c = next));
+  }
+  const path = cells.reverse().map(centre);
+  path[path.length - 1] = to;
+  // Straighten: from each point, jump to the furthest one a straight line on water reaches.
+  const clear = (a: LonLat, b: LonLat) => {
+    const steps = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (r.step / 3)) + 1;
+    for (let s = 1; s < steps; s++) {
+      const k = s / steps;
+      if (!ok(cellAt(r, a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k))) return false;
+    }
+    return true;
+  };
+  const out: LonLat[] = [path[0]];
+  for (let i = 0; i < path.length - 1; ) {
+    let j = path.length - 1;
+    while (j > i + 1 && !clear(path[i], path[j])) j--;
+    out.push(path[j]);
+    i = j;
+  }
+  return [home, ...out];
 }
