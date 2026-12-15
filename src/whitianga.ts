@@ -24,10 +24,10 @@ export interface HomeSettings {
   minOffshoreNm: number;
   penalty: boolean;
 }
-export const HOME_SETTINGS: HomeSettings = { maxNm: 40, minOffshoreNm: 2, penalty: true };
+export const HOME_SETTINGS: HomeSettings = { maxNm: 80, minOffshoreNm: 2, penalty: true };
 
 /** NOAA NCEI ETOPO 2022, 15 arc-seconds, metres (below sea level is negative), rows north to south. */
-export const DEPTH_GRID = { west: 175.2, north: -36.1, step: 1 / 240, width: 373, height: 348 };
+export const DEPTH_GRID = { west: 174.0, north: -35.45, step: 1 / 240, width: 817, height: 661 };
 export type Depth = typeof DEPTH_GRID & { values: Int16Array };
 
 export interface NoGoArea {
@@ -38,12 +38,24 @@ export interface NoGoArea {
   polygons: LonLat[][][];
 }
 
+/**
+ * The first, 40 nm depth grid's corner. Temperature cell centres can fall exactly on a depth cell's edge, where
+ * rounding picks one side or the other depending on where the counting starts. Counting from this corner, as the
+ * first version did, keeps every spot on the same depth cell, so scores within 40 nm stay exactly as they were.
+ */
+const ANCHOR = { west: 175.2, north: -36.1 };
+
+/** The depth cell a spot is in, or -1 off the grid. */
+export function depthCell(d: typeof DEPTH_GRID, lon: number, lat: number) {
+  const x = Math.floor((lon - ANCHOR.west) / d.step) + Math.round((ANCHOR.west - d.west) / d.step);
+  const y = Math.floor((ANCHOR.north - lat) / d.step) + Math.round((d.north - ANCHOR.north) / d.step);
+  return x < 0 || y < 0 || x >= d.width || y >= d.height ? -1 : y * d.width + x;
+}
+
 /** Metres below sea level at a spot, or undefined off the grid. Land is negative. */
 export function depthAt(d: Depth, lon: number, lat: number): number | undefined {
-  const x = Math.floor((lon - d.west) / d.step);
-  const y = Math.floor((d.north - lat) / d.step);
-  if (x < 0 || y < 0 || x >= d.width || y >= d.height) return undefined;
-  return -d.values[y * d.width + x];
+  const c = depthCell(d, lon, lat);
+  return c < 0 ? undefined : -d.values[c];
 }
 
 /** Even-odd test against one polygon's rings. */
@@ -57,8 +69,24 @@ function inRings(rings: LonLat[][], lon: number, lat: number) {
     }
   return inside;
 }
+/** Each polygon's outline box, worked out once, so most spots skip the full test. */
+const boxes = new WeakMap<LonLat[][], [number, number, number, number]>();
+function boxOf(rings: LonLat[][]) {
+  let b = boxes.get(rings);
+  if (!b) {
+    b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of rings[0]) (b[0] = Math.min(b[0], x)), (b[1] = Math.min(b[1], y)), (b[2] = Math.max(b[2], x)), (b[3] = Math.max(b[3], y));
+    boxes.set(rings, b);
+  }
+  return b;
+}
 export const noGoAt = (areas: NoGoArea[], lon: number, lat: number) =>
-  areas.find((a) => a.polygons.some((rings) => inRings(rings, lon, lat)));
+  areas.find((a) =>
+    a.polygons.some((rings) => {
+      const [w, s, e, n] = boxOf(rings);
+      return lon >= w && lon <= e && lat >= s && lat <= n && inRings(rings, lon, lat);
+    }),
+  );
 
 let loaded: Promise<{ depth?: Depth; noGo: NoGoArea[]; geojson?: GeoJSON.FeatureCollection }> | undefined;
 /** The bundled files, read once. They are part of the app, so they are there offline. */

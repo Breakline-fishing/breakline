@@ -4,7 +4,7 @@ import type { Current } from './copernicus';
 import { isotherm, smooth } from './fronts';
 import type { LonLat } from './geo';
 import { NODATA, toLonLat, type Grid } from './sst';
-import { depthAt, noGoAt, type Depth, type Ground, type HomeSettings, type NoGoArea } from './whitianga';
+import { depthAt, depthCell, noGoAt, type Depth, type Ground, type HomeSettings, type NoGoArea } from './whitianga';
 
 export interface Preset {
   name: string;
@@ -107,9 +107,11 @@ const MIN_CELLS = 30;
 /** Breaks this close on another day count as "in the same place". */
 const SAME_PLACE_KM = 3.7;
 const KM_PER_NM = 1.852;
-/** Most points a local ground adds, and most taken off at the end of the range. */
+/** Most points a local ground adds. */
 export const GROUND_POINTS = 8;
+/** Points taken off for every PENALTY_NM from home by sea, whatever the range. */
 export const PENALTY_POINTS = 10;
+export const PENALTY_NM = 40;
 
 const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 
@@ -405,11 +407,8 @@ export function scoreWater(given: ScoreInput): ScoreResult {
   const depth = input.depth;
   const slope = depth && slopes(depth);
   const sampleDepth = (lon: number, lat: number) => {
-    if (!depth) return undefined;
-    const x = Math.floor((lon - depth.west) / depth.step);
-    const y = Math.floor((depth.north - lat) / depth.step);
-    if (x < 0 || y < 0 || x >= depth.width || y >= depth.height) return undefined;
-    return { metres: -depth.values[y * depth.width + x], slope: slope![y * depth.width + x] };
+    const c = depth ? depthCell(depth, lon, lat) : -1;
+    return c < 0 ? undefined : { metres: -depth!.values[c], slope: slope![c] };
   };
   const water = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
@@ -461,7 +460,7 @@ export function scoreWater(given: ScoreInput): ScoreResult {
       if (points > groundPoints) (groundPoints = points), (ground = g.name);
     }
     const homeNm = sea && sea.dist[i];
-    const penalty = home?.penalty && homeNm !== undefined && !Number.isNaN(homeNm) ? (PENALTY_POINTS * homeNm) / home.maxNm : 0;
+    const penalty = home?.penalty && homeNm !== undefined && !Number.isNaN(homeNm) ? (PENALTY_POINTS * homeNm) / PENALTY_NM : 0;
     value += groundPoints - penalty;
     // Water well outside the chosen temperatures never counts.
     if (weights.temp > 0 && fit === 0) value = 0;

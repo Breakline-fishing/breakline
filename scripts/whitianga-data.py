@@ -16,16 +16,22 @@ LAYERS = [
     ('DOC_Marine_Reserves_FHV', 'reserve'),
     ('DOC_HaurakiGulf_TikapaMoana_MarineProtectionAct_HFV', 'hpa'),
 ]
-# Only the areas within reach of Whitianga.
-WANTED = {
+# Shorter names for the map. Others keep DOC's name, with "High Protection Area" shortened to HPA.
+# Seafloor Protection Areas are left out: they ban bottom trawling, dredging and bottom fishing, not trolling.
+SHORT = {
     'Te Whanganui-o-Hei / Cathedral Cove Marine Reserve': 'Cathedral Cove Marine Reserve',
     'Te Whanganui-o-Hei / Cathedral Cove Extension Marine Reserve': 'Cathedral Cove Marine Reserve',
     'Tuhua (Mayor Island) Marine Reserve': 'Tūhua Marine Reserve',
+    'Te Paepae o Aotea (Volkner Rocks) Marine Reserve': 'Te Paepae o Aotea (Volkner Rocks) Marine Reserve',
+    'Cape Rodney-Okakari Point Extension Marine Reserve': 'Cape Rodney-Okakari Point Marine Reserve',
     'Aldermen Islands / Te Ruamahua (north) High Protection Area': 'Aldermen HPA (north)',
     'Aldermen Islands / Te Ruamahua (south) High Protection Area': 'Aldermen HPA (south)',
     'Slipper Island / Whakahau High Protection Area': 'Slipper Island HPA',
+    'Te Hauturu-o-Toi / Little Barrier Island High Protection Area': 'Little Barrier Island HPA',
+    'Pakatoa and Tarahiki / Shag Island High Protection Area': 'Pakatoa and Shag Island HPA',
 }
-BOX = (175.2, -37.55, 176.75, -36.10)  # west, south, east, north
+# Everything within 80 nm of Whitianga, with a little to spare.
+BOX = (174.0, -38.2, 177.4, -35.45)  # west, south, east, north
 
 
 def get(url, params):
@@ -42,13 +48,15 @@ for service, kind in LAYERS:
     }))
     for f in data['features']:
         name = f['properties']['Name']
-        if name in WANTED:
-            features.append({'type': 'Feature', 'properties': {'name': WANTED[name], 'official': name, 'kind': kind},
-                             'geometry': f['geometry']})
-assert len(features) == len(WANTED), [f['properties']['official'] for f in features]
+        if 'Seafloor Protection Area' in name:
+            continue
+        short = SHORT.get(name, name.replace('High Protection Area', 'HPA'))
+        features.append({'type': 'Feature', 'properties': {'name': short, 'official': name, 'kind': kind},
+                         'geometry': f['geometry']})
+assert len(features) >= 6, [f['properties']['official'] for f in features]
 with open('public/no-go.geojson', 'w') as out:
     json.dump({'type': 'FeatureCollection', 'features': features}, out, ensure_ascii=False, separators=(',', ':'))
-print(len(features), 'no-go areas')
+print(len(features), 'no-go areas:', ', '.join(sorted({f['properties']['name'] for f in features})))
 
 west, south, east, north = BOX
 csv = urllib.request.urlopen(

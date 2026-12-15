@@ -63,6 +63,12 @@ let presets = stored<Preset[]>('troll-presets', PRESETS);
 let chosen = stored<string>('troll-preset', PRESETS[0].name);
 let weights = { ...WEIGHTS, ...stored<Partial<Weights>>('troll-weights', {}) };
 let homeSettings = { ...HOME_SETTINGS, ...stored<Partial<HomeSettings>>('troll-home', {}) };
+// The range used to be 40 nm: a saved 40 from then becomes the new 80, once.
+if (localStorage.getItem('troll-range-80') === null) {
+  if (homeSettings.maxNm === 40) homeSettings = { ...homeSettings, maxNm: HOME_SETTINGS.maxNm };
+  if (localStorage.getItem('troll-home') !== null) store('troll-home', homeSettings);
+  localStorage.setItem('troll-range-80', 'done');
+}
 let grounds = stored<Ground[]>('troll-grounds', GROUNDS);
 const preset = () => presets.find((p) => p.name === chosen) ?? presets[0];
 
