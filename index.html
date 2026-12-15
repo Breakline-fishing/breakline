@@ -9,8 +9,8 @@
   <meta name="theme-color" content="#0b1520" />
   <link rel="apple-touch-icon" href="icon.png" />
   <title>Breakline</title>
-  <script type="module" crossorigin src="./assets/index-dhke8Cdf.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-CdAQxoKi.css">
+  <script type="module" crossorigin src="./assets/index-DfDohd_3.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BBEttE5d.css">
 <link rel="manifest" href="./manifest.webmanifest"></head>
 <body>
   <div id="map"></div>
@@ -43,6 +43,12 @@
   </div>
 
   <aside id="layers" class="sheet">
+    <section>
+      <label class="switch"><span>Best trolling areas</span><input type="checkbox" id="troll-on" /></label>
+      <input type="range" id="troll-opacity" min="0" max="1" step="0.05" value="1" aria-label="Best trolling areas opacity" />
+      <label class="stack">Target fish<select id="troll-preset"></select></label>
+      <div class="note" id="troll-note"></div>
+    </section>
     <section>
       <label class="switch"><span>Sea height</span><input type="checkbox" id="height-on" /></label>
       <input type="range" id="height-opacity" min="0" max="1" step="0.05" value="1" aria-label="Sea height opacity" />
@@ -107,6 +113,29 @@
     <button id="export">Export GPX</button>
     <div id="export-note" class="note"></div>
     <div class="note">Press and hold the chart to drop a waypoint.</div>
+    <section class="troll">
+      <h3>Best trolling areas</h3>
+      <div class="note">Target fish and their water temperatures (°C)</div>
+      <div id="troll-presets"></div>
+      <button id="troll-add">Add preset</button>
+      <div class="note">How much each part counts</div>
+      <label class="stack"><span class="row">Temperature fit<b id="w-temp-value"></b></span><input type="range" id="w-temp" min="0" max="100" step="5" /></label>
+      <label class="stack"><span class="row">Near a strong break<b id="w-breaks-value"></b></span><input type="range" id="w-breaks" min="0" max="100" step="5" /></label>
+      <label class="stack"><span class="row">Current edges<b id="w-currents-value"></b></span><input type="range" id="w-currents" min="0" max="100" step="5" /></label>
+      <label class="stack"><span class="row">Break stays put<b id="w-stable-value"></b></span><input type="range" id="w-stable" min="0" max="100" step="5" /></label>
+      <label class="stack"><span class="row">Shelf edge and drop-offs<b id="w-depth-value"></b></span><input type="range" id="w-depth" min="0" max="100" step="5" /></label>
+      <button id="troll-reset">Reset to defaults</button>
+      <h3>From Whitianga</h3>
+      <label class="stack">Max range by sea, round land (nm)<input type="number" id="home-max" inputmode="decimal" min="5" max="120" step="1" /></label>
+      <label class="stack">Minimum distance offshore (nm)<input type="number" id="home-offshore" inputmode="decimal" min="0" max="20" step="0.5" /></label>
+      <label class="switch"><span>Nearer water ranks higher</span><input type="checkbox" id="home-penalty" /></label>
+      <div class="note">Water beyond the range is greyed out. Marine reserves and High Protection Areas are never recommended.</div>
+      <h3>Local grounds</h3>
+      <div class="note">Water near these gets a few extra points. Name, position (°S, °E) and radius (nm).</div>
+      <div id="troll-grounds"></div>
+      <button id="ground-add">Add ground at map centre</button>
+      <button id="ground-reset">Reset grounds</button>
+    </section>
   </aside>
 
   <aside id="details" class="drop"></aside>
@@ -127,7 +156,7 @@
       <div id="helm-course"></div>
       <div class="pair">
         <div><div class="label">SST HERE</div><b id="helm-here">—</b></div>
-        <div><div class="label">OVER BREAK</div><b id="helm-over">—</b></div>
+        <div><div class="label" id="helm-over-label">OVER BREAK</div><b id="helm-over">—</b></div>
       </div>
     </section>
     <div id="helm-right">
